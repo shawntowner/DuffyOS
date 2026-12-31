@@ -1,39 +1,42 @@
 ---
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
-# DuffyOS — BlueBuild custom OS image optimized for local AI on the 128 GB
+# DuffyOS — BlueBuild custom bootc image based on Bluefin Dakota (GNOME OS / BuildStream,
+# pure bootc + composefs + systemd-boot) optimized for local AI on the 128 GB
 # Framework Desktop (AMD Ryzen AI Max+ 395 / Strix Halo gfx1151 + XDNA2 NPU).
 # Published to: ghcr.io/shawntowner/duffy-os
 
 name: duffy-os
 description: >-
-  DuffyOS: Bluefin DX custom image optimized for local AI on the 128 GB
-  Framework Desktop (AMD Strix Halo gfx1151 + XDNA2 NPU) with MBufo,
-  ComfyUI, and Goose.
+  DuffyOS: Bluefin Dakota (bootc/composefs) custom image optimized for local AI
+  on the 128 GB Framework Desktop (AMD Strix Halo gfx1151 + XDNA2 NPU) with
+  MBufo, ComfyUI, and Goose.
 
-base-image: ghcr.io/ublue-os/bluefin-dx
+base-image: ghcr.io/projectbluefin/dakota
 image-version: stable
 
 platforms:
   - linux/amd64
 
 modules:
-  # 1. OS branding (preserves ID/ID_LIKE/VERSION_ID for Fedora & Bluefin tooling)
+  # 1. OS branding (preserves Dakota ID/VERSION_ID metadata for bootc & GNOME tooling)
   - type: os-release
     properties:
       NAME: DuffyOS
-      PRETTY_NAME: "DuffyOS (Strix Halo AI Edition)"
-      VARIANT: "Strix Halo AI"
-      VARIANT_ID: duffy-os
+      PRETTY_NAME: "DuffyOS (Bluefin Dakota Strix Halo AI)"
+      VARIANT: "Dakota Strix Halo AI"
+      VARIANT_ID: duffy-os-dakota
       HOME_URL: https://github.com/shawntowner/DuffyOS
       SUPPORT_URL: https://github.com/shawntowner/DuffyOS/issues
       BUG_REPORT_URL: https://github.com/shawntowner/DuffyOS/issues
 
   # 2. Strix Halo 128 GB kernel arguments (~112 GB GPU GTT / 16 GB OS headroom)
-  #    - Keeps IOMMU enabled in pass-through mode (iommu=pt) so the XDNA2 NPU
-  #      (/dev/accel/accel0), USB4 DMA protection, and s0i3 sleep remain functional.
-  #    - Aligns amdgpu.gttsize and ttm.pages_limit/page_pool_size to 112 GiB
-  #      (114688 MiB / 29360128 4KiB pages) for large 70B-120B+ unified-memory models.
-  #    - Disables CWSR (amdgpu.cwsr_enable=0) for gfx1151 ROCm KFD stability (ROCm#5590).
+  #    Injected natively into /usr/lib/bootc/kargs.d/bluebuild-kargs.toml for
+  #    Dakota's bootc + composefs + systemd-boot UKI stack:
+  #    - iommu=pt: keeps AMD XDNA2 NPU (/dev/accel/accel0), USB4 DMA protection,
+  #      and s0i3 sleep working while minimizing DMA overhead.
+  #    - amdgpu.gttsize=114688 + ttm.pages_limit/page_pool_size=29360128:
+  #      aligned 112 GiB GPU-accessible unified memory pool (16 GiB OS headroom).
+  #    - amdgpu.cwsr_enable=0: gfx1151 ROCm KFD stability workaround (ROCm#5590).
   - type: kargs
     arch: x86_64
     kargs:
@@ -43,56 +46,28 @@ modules:
       - ttm.page_pool_size=29360128
       - amdgpu.cwsr_enable=0
 
-  # 3. Copy system tuning files, udev rules, duffy-doctor CLI, Quadlets, and configs
+  # 3. Copy Strix Halo system tuning, udev rules, duffy-doctor CLI, Quadlets, and configs
+  #    (Dakota is distroless — no dnf/rpm; extra CLI tools install cleanly via Homebrew
+  #    via `ujust duffy-install-tools`, and heavy AI runtimes run in Podman Quadlets.)
   - type: files
     files:
       - source: system
         destination: /
 
-  # 4. Core host utilities, AMD firmware, Vulkan diagnostics, and GPU monitors
-  #    Heavy Python/PyTorch/ROCm stacks stay containerized (MBufo + ComfyUI Quadlets)
-  #    to keep atomic OS upgrades clean and reproducible.
-  - type: dnf
-    install:
-      packages:
-        - amd-gpu-firmware
-        - vulkan-tools
-        - mesa-vulkan-drivers
-        - nvtop
-        - btop
-        - lm_sensors
-        - pciutils
-        - usbutils
-        - git-lfs
-        - jq
-        - ripgrep
-        - fd-find
-        - tmux
-        - python3-pip
-        - pipx
-
-  # 5. Optional ROCm host diagnostic tools (skip-unavailable guards against repo churn)
-  - type: dnf
-    install:
-      skip-unavailable: true
-      packages:
-        - rocminfo
-        - rocm-smi
-        - radeontop
-
-  # 6. Install Goose CLI (Vulkan-accelerated x86_64 build) directly into /usr/bin/goose
+  # 4. Install Goose CLI (Vulkan-accelerated x86_64 build) directly into /usr/bin/goose
   #    and ensure /usr/bin/duffy-doctor is executable.
   - type: script
     scripts:
       - install-goose.sh
 
-  # 7. Register DuffyOS system-wide ujust recipes (`ujust duffy-*`)
+  # 5. Register DuffyOS system-wide ujust recipes (`ujust duffy-*`)
+  #    Appends cleanly to Dakota's /usr/share/ublue-os/just/60-custom.just.
   - type: justfiles
     validate: true
     include:
       - duffy.just
 
-  # 8. Helpful desktop apps via Flathub (Mission Center shows live AMD GPU/VRAM telemetry)
+  # 6. Helpful desktop apps via Flathub (Mission Center shows live AMD GPU/VRAM telemetry)
   - type: default-flatpaks
     configurations:
       - notify: true
@@ -101,5 +76,5 @@ modules:
           - io.missioncenter.MissionCenter
           - com.github.tchx84.Flatseal
 
-  # 9. Configure cosign container signing policy for verified bootc/rpm-ostree updates
+  # 7. Configure cosign container signing policy for verified bootc switch/upgrade
   - type: signing

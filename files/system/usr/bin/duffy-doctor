@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# DuffyOS Hardware & Local AI Diagnostics for 128 GB Framework Desktop (Strix Halo)
+# DuffyOS (Bluefin Dakota / bootc) Hardware & Local AI Diagnostics
+# Target: 128 GB Framework Desktop (AMD Ryzen AI Max+ 395 / Strix Halo gfx1151 + XDNA2 NPU)
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -15,9 +16,22 @@ warn() { printf "${YELLOW}[WARN]${RESET} %s\n" "$1"; }
 fail() { printf "${RED}[FAIL]${RESET} %s\n" "$1"; }
 hdr()  { printf "\n${BOLD}${CYAN}== %s ==${RESET}\n" "$1"; }
 
-hdr "System & Kernel"
+hdr "System, Kernel & bootc / composefs"
 printf "OS:      %s\n" "$(grep -m1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
 printf "Kernel:  %s\n" "$(uname -r)"
+CMDLINE="$(cat /proc/cmdline)"
+if grep -qE '(^| )composefs=' <<<"${CMDLINE}"; then
+  ok "Booted on native bootc composefs root (Bluefin Dakota)"
+else
+  warn "No composefs= argument detected in /proc/cmdline"
+fi
+if command -v bootc >/dev/null 2>&1; then
+  BOOTED_IMG="$(sudo -n bootc status --json 2>/dev/null | jq -r '.status.booted.image.image.image // empty' 2>/dev/null || true)"
+  if [[ -n "${BOOTED_IMG}" ]]; then
+    ok "Active bootc image: ${BOOTED_IMG}"
+  fi
+fi
+
 TOTAL_MEM_GIB="$(awk '/MemTotal:/ {printf "%.1f", $2/1048576}' /proc/meminfo)"
 printf "RAM:     %s GiB visible to Linux\n" "${TOTAL_MEM_GIB}"
 if awk "BEGIN {exit !(${TOTAL_MEM_GIB} >= 118.0)}"; then
@@ -26,14 +40,13 @@ else
   warn "Visible RAM is ${TOTAL_MEM_GIB} GiB (< 118 GiB). In Framework BIOS, set UMA Frame Buffer Size to 512 MB so Linux dynamically manages the full 128 GB pool."
 fi
 
-hdr "Strix Halo Kernel Parameters"
-CMDLINE="$(cat /proc/cmdline)"
+hdr "Strix Halo Kernel Parameters (/usr/lib/bootc/kargs.d)"
 for param in "iommu=pt" "amdgpu.gttsize=" "ttm.pages_limit=" "ttm.page_pool_size=" "amdgpu.cwsr_enable=0"; do
   if grep -qE "(^| )${param}" <<<"${CMDLINE}"; then
     VAL="$(grep -oE "(^| )${param}[^ ]*" <<<"${CMDLINE}" | xargs)"
     ok "Active karg: ${VAL}"
   else
-    warn "Missing karg matching '${param}' (run 'ujust duffy-tune-memory 112gb' and reboot)"
+    warn "Missing karg matching '${param}' (verify bootc deployment or run 'ujust duffy-tune-memory 112gb')"
   fi
 done
 if grep -qE '(^| )amd_iommu=off( |$)' <<<"${CMDLINE}"; then
@@ -81,7 +94,6 @@ else
   warn "Kernel module 'amdxdna' is not currently loaded"
 fi
 
-# Check live GTT / TTM memory sysfs when available
 for card in /sys/class/drm/card*/device/mem_info_gtt_total; do
   if [[ -r "${card}" ]]; then
     GTT_GIB="$(awk '{printf "%.1f", $1/1073741824}' "${card}")"
@@ -92,12 +104,19 @@ for card in /sys/class/drm/card*/device/mem_info_gtt_total; do
   fi
 done
 
-hdr "Resource Limits & Vulkan"
+hdr "Resource Limits, Sysctl & Vulkan"
 MEMLOCK="$(ulimit -l)"
 if [[ "${MEMLOCK}" == "unlimited" ]]; then
   ok "memlock limit is unlimited"
 else
-  warn "memlock limit is '${MEMLOCK}' (expected 'unlimited' — re-login if recently rebased)"
+  warn "memlock limit is '${MEMLOCK}' (expected 'unlimited' — re-login after switching to DuffyOS)"
+fi
+
+SWAPPINESS="$(cat /proc/sys/vm/swappiness 2>/dev/null || echo '?')"
+if [[ "${SWAPPINESS}" == "10" ]]; then
+  ok "vm.swappiness = 10 (DuffyOS AI override active over Dakota zswap default)"
+else
+  warn "vm.swappiness = ${SWAPPINESS} (expected 10 from /etc/sysctl.d/99-duffy-ai.conf)"
 fi
 
 if command -v vulkaninfo >/dev/null 2>&1; then

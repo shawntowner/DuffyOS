@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build-time script for DuffyOS:
+# Build-time script for DuffyOS (Bluefin Dakota — distroless bootc image):
 # 1. Installs the latest Vulkan-accelerated Goose CLI (x86_64 Linux) from aaif-goose/goose
-#    into /usr/bin/goose so it is available out-of-the-box on first boot.
+#    using gzip (.tar.gz) so no bzip2 dependency is needed on distroless GNOME OS.
 # 2. Ensures /usr/bin/duffy-doctor is executable.
 
 echo "[duffy-os] Ensuring /usr/bin/duffy-doctor permissions..."
@@ -13,14 +13,14 @@ fi
 
 echo "[duffy-os] Installing Goose CLI (x86_64 Vulkan build)..."
 GOOSE_REPO="aaif-goose/goose"
-ASSET_NAME="goose-x86_64-unknown-linux-gnu-vulkan.tar.bz2"
+ASSET_NAME="goose-x86_64-unknown-linux-gnu-vulkan.tar.gz"
 DOWNLOAD_URL="https://github.com/${GOOSE_REPO}/releases/latest/download/${ASSET_NAME}"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 curl -fsSL --retry 3 --retry-delay 2 "${DOWNLOAD_URL}" -o "${TMP_DIR}/${ASSET_NAME}"
-tar -xjf "${TMP_DIR}/${ASSET_NAME}" -C "${TMP_DIR}"
+tar -xzf "${TMP_DIR}/${ASSET_NAME}" -C "${TMP_DIR}"
 
 GOOSE_BIN="$(find "${TMP_DIR}" -maxdepth 3 -type f -name goose | head -n 1)"
 if [[ -z "${GOOSE_BIN}" ]]; then

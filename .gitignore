@@ -3,4 +3,6 @@ cosign.private
 /Containerfile
 *.iso
 *.iso-CHECKSUM
+*.raw
+*.raw.zst
 out/
