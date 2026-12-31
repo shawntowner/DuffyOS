@@ -1,0 +1,24 @@
+# DuffyOS default Goose configuration wired to local MBufo (:8741) + mbufo-mcp (:8742/mcp)
+# Note: Sampling parameters (temperature, top_p, penalties) are intentionally omitted so
+# MBufo applies its tested per-model, thinking-aware presets cleanly without tool loops.
+
+GOOSE_PROVIDER: mbufo
+GOOSE_MODEL: default
+
+extensions:
+  developer:
+    enabled: true
+    type: builtin
+    name: developer
+    display_name: Developer
+    description: Local shell, file editing, and developer tools
+    timeout: 300
+    bundled: true
+  mbufo:
+    enabled: true
+    type: streamable_http
+    name: mbufo
+    description: Local MBufo GPU+NPU organ models (Image Gen, Vision, OCR, ASR, TTS, Embed, Rerank, Decide)
+    uri: http://127.0.0.1:8742/mcp
+    timeout: 660
+    bundled: null

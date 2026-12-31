@@ -1,0 +1,9 @@
+{
+  "mcp": {
+    "enabled": true,
+    "auth_header": "",
+    "timeout_sec": 660,
+    "http_port": 8742,
+    "organs": {}
+  }
+}

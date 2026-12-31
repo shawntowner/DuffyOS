@@ -1,0 +1,42 @@
+# DuffyOS Podman Quadlet — mbufo-mcp Streamable HTTP MCP Organ Bridge
+# Installed to ~/.config/containers/systemd/mbufo-mcp.container by `ujust duffy-setup-mbufo`.
+#
+# Exposes MBufo's non-chat NPU/GPU organ models (Vision, OCR, ASR, TTS, Image Gen,
+# Embeddings, Reranking, Decision) as MCP tools for Goose at http://127.0.0.1:8742/mcp.
+
+[Unit]
+Description=MBufo MCP Organ Bridge (Streamable HTTP for Goose & Local Agents)
+Documentation=https://github.com/dardeaw/MBufo/tree/main/tools/mbufo-mcp
+After=mbufo.service network-online.target
+Wants=mbufo.service
+
+[Container]
+Image=localhost/duffy-mbufo:latest
+ContainerName=duffy-mbufo-mcp
+
+# Host networking allows direct loopback communication with mbufo (:8741) and exposes :8742 on 127.0.0.1
+Network=host
+SecurityLabelDisable=true
+
+Volume=%h/.config/mbufo:/config:ro,z
+
+Environment=MBUFO_BASE_URL=http://127.0.0.1:8741
+Environment=MBUFO_CONFIG_FILE=/config/server_config.json
+
+Entrypoint=/opt/mbufo-mcp/.venv/bin/python
+Exec=/opt/mbufo-mcp/run_server.py --http --host 127.0.0.1 --port 8742
+
+HealthCmd=curl -fsS -m 5 http://127.0.0.1:8742/health
+HealthStartPeriod=20s
+HealthInterval=30s
+HealthTimeout=10s
+HealthRetries=3
+StopSignal=SIGTERM
+StopTimeout=30
+
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,52 @@
+# DuffyOS — Reproducible MBufo + mbufo-mcp Containerfile for AMD Strix Halo (gfx1151 + XDNA2 NPU)
+#
+# Builds dardeaw/MBufo directly from its pinned Nix flake (exact GCC, patched ROCm 7.2.3
+# with rocr-fixed-cwsr.patch, ICU, OpenSSL, FFmpeg, and XDNA2 NPU runtime) and installs
+# the accompanying mbufo-mcp Streamable HTTP MCP bridge in /opt/mbufo-mcp/.venv.
+#
+# Built locally on your Framework Desktop via:
+#   ujust duffy-setup-mbufo
+
+FROM docker.io/nixos/nix:latest AS builder
+
+ARG MBUFO_REPO=https://github.com/dardeaw/MBufo.git
+ARG MBUFO_REF=main
+
+RUN mkdir -p /etc/nix && \
+    printf '%s\n' \
+      'experimental-features = nix-command flakes' \
+      'filter-syscalls = false' \
+      'max-jobs = auto' \
+      'cores = 0' \
+      >> /etc/nix/nix.conf
+
+WORKDIR /src
+RUN git clone --depth 1 --branch "${MBUFO_REF}" "${MBUFO_REPO}" /src/MBufo
+
+WORKDIR /src/MBufo
+RUN nix build .#default --out-link /opt/mbufo-out
+
+# Install Python 3.12+ and build the mbufo-mcp virtual environment
+RUN nix profile install nixpkgs#python312 nixpkgs#curl nixpkgs#ca-certificates && \
+    mkdir -p /opt/mbufo-mcp && \
+    cp -a /src/MBufo/tools/mbufo-mcp/. /opt/mbufo-mcp/ && \
+    python3 -m venv /opt/mbufo-mcp/.venv && \
+    /opt/mbufo-mcp/.venv/bin/pip install --no-cache-dir --upgrade pip && \
+    if [ -f /opt/mbufo-mcp/requirements.txt ]; then \
+      /opt/mbufo-mcp/.venv/bin/pip install --no-cache-dir -r /opt/mbufo-mcp/requirements.txt; \
+    else \
+      /opt/mbufo-mcp/.venv/bin/pip install --no-cache-dir mcp httpx starlette uvicorn; \
+    fi && \
+    ln -sf /opt/mbufo-out/bin/mbufo /usr/local/bin/mbufo && \
+    rm -rf /src/MBufo /root/.cache/pip
+
+ENV PATH="/opt/mbufo-out/bin:/root/.nix-profile/bin:/usr/local/bin:/usr/bin:/bin"
+ENV MBUFO_MODELS_DIR="/models"
+ENV MBUFO_CONFIG_FILE="/config/server_config.json"
+ENV MBUFO_BASE_URL="http://127.0.0.1:8741"
+ENV HSA_ENABLE_SDMA="1"
+
+EXPOSE 8741 8742
+
+ENTRYPOINT ["/opt/mbufo-out/bin/mbufo"]
+CMD ["serve", "llm", "--multi-model", "-i", "0.0.0.0", "-p", "8741", "--kv-quant", "q8"]

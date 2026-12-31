@@ -1,0 +1,28 @@
+{
+  "name": "mbufo",
+  "engine": "openai",
+  "display_name": "MBufo (Local Strix Halo)",
+  "description": "Local MBufo multi-model inference engine on AMD Strix Halo (gfx1151 GPU + XDNA2 NPU)",
+  "api_key_env": "MBUFO_API_KEY",
+  "base_url": "http://127.0.0.1:8741/v1/chat/completions",
+  "models": [
+    {
+      "name": "default",
+      "context_limit": 262144
+    },
+    {
+      "name": "mbufo-qwen4-35b",
+      "context_limit": 262144
+    },
+    {
+      "name": "mbufo-qwen3.8-flash-next",
+      "context_limit": 262144
+    },
+    {
+      "name": "mbufo-mistral-5-nano",
+      "context_limit": 131072
+    }
+  ],
+  "supports_streaming": true,
+  "requires_auth": false
+}

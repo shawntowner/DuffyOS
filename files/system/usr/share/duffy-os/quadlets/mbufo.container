@@ -1,0 +1,58 @@
+# DuffyOS Podman Quadlet — MBufo Multi-Model Inference Engine (AMD Strix Halo GPU + XDNA2 NPU)
+# Installed to ~/.config/containers/systemd/mbufo.container by `ujust duffy-setup-mbufo`.
+#
+# Web UI / Control Plane: http://127.0.0.1:8741/admin
+# OpenAI / Anthropic API: http://127.0.0.1:8741/v1
+
+[Unit]
+Description=MBufo Local AI Engine (AMD Strix Halo gfx1151 GPU + XDNA2 NPU)
+Documentation=https://github.com/dardeaw/MBufo
+After=network-online.target local-fs.target
+Wants=network-online.target
+StartLimitIntervalSec=7200
+StartLimitBurst=3
+
+[Container]
+Image=localhost/duffy-mbufo:latest
+ContainerName=duffy-mbufo
+
+# Expose AMD Radeon 8060S (ROCm/KFD + DRI) and XDNA2 NPU (/dev/accel)
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+AddDevice=/dev/accel
+GroupAdd=keep-groups
+SecurityLabelDisable=true
+Ulimit=memlock=-1
+
+# Bind loopback only by default (use a reverse proxy or edit PublishPort for LAN exposure)
+PublishPort=127.0.0.1:8741:8741
+
+# Persistent models, server_config.json (auto-load pins & MCP organ settings), and disk KV cache
+Volume=%h/AI/models:/models:rw,z
+Volume=%h/.config/mbufo:/config:rw,z
+Volume=%h/.local/state/mbufo/cache:/var/cache/mbufo:rw,z
+
+Environment=MBUFO_MODELS_DIR=/models
+Environment=MBUFO_CONFIG_FILE=/config/server_config.json
+Environment=MBUFO_MULTI_SAFETY_MIB=4096
+Environment=HSA_ENABLE_SDMA=1
+
+# Zero-VRAM standby by default: load, pin, and hot-swap GPU & NPU models from http://127.0.0.1:8741/admin
+Exec=serve llm --multi-model -i 0.0.0.0 -p 8741 --kv-quant q8 --cache-disk /var/cache/mbufo/kv
+
+HealthCmd=curl -fsS -m 10 http://127.0.0.1:8741/admin/models
+HealthStartPeriod=120s
+HealthInterval=30s
+HealthTimeout=15s
+HealthRetries=3
+StopSignal=SIGTERM
+StopTimeout=60
+
+[Service]
+TimeoutStartSec=600
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

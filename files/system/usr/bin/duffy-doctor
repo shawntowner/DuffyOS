@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# DuffyOS Hardware & Local AI Diagnostics for 128 GB Framework Desktop (Strix Halo)
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+RESET='\033[0m'
+
+ok()   { printf "${GREEN}[OK]${RESET}   %s\n" "$1"; }
+warn() { printf "${YELLOW}[WARN]${RESET} %s\n" "$1"; }
+fail() { printf "${RED}[FAIL]${RESET} %s\n" "$1"; }
+hdr()  { printf "\n${BOLD}${CYAN}== %s ==${RESET}\n" "$1"; }
+
+hdr "System & Kernel"
+printf "OS:      %s\n" "$(grep -m1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+printf "Kernel:  %s\n" "$(uname -r)"
+TOTAL_MEM_GIB="$(awk '/MemTotal:/ {printf "%.1f", $2/1048576}' /proc/meminfo)"
+printf "RAM:     %s GiB visible to Linux\n" "${TOTAL_MEM_GIB}"
+if awk "BEGIN {exit !(${TOTAL_MEM_GIB} >= 118.0)}"; then
+  ok "Visible system RAM (${TOTAL_MEM_GIB} GiB) confirms low fixed BIOS UMA carve-out (512 MB - 2 GB)"
+else
+  warn "Visible RAM is ${TOTAL_MEM_GIB} GiB (< 118 GiB). In Framework BIOS, set UMA Frame Buffer Size to 512 MB so Linux dynamically manages the full 128 GB pool."
+fi
+
+hdr "Strix Halo Kernel Parameters"
+CMDLINE="$(cat /proc/cmdline)"
+for param in "iommu=pt" "amdgpu.gttsize=" "ttm.pages_limit=" "ttm.page_pool_size=" "amdgpu.cwsr_enable=0"; do
+  if grep -qE "(^| )${param}" <<<"${CMDLINE}"; then
+    VAL="$(grep -oE "(^| )${param}[^ ]*" <<<"${CMDLINE}" | xargs)"
+    ok "Active karg: ${VAL}"
+  else
+    warn "Missing karg matching '${param}' (run 'ujust duffy-tune-memory 112gb' and reboot)"
+  fi
+done
+if grep -qE '(^| )amd_iommu=off( |$)' <<<"${CMDLINE}"; then
+  warn "amd_iommu=off is active — this disables the AMD XDNA2 NPU (/dev/accel) and s0i3 sleep!"
+fi
+
+hdr "GPU (Radeon 8060S / gfx1151) & XDNA2 NPU Devices"
+if [[ -e /dev/kfd ]]; then
+  if [[ -r /dev/kfd && -w /dev/kfd ]]; then
+    ok "/dev/kfd is accessible (ROCm/HIP compute ready)"
+  else
+    fail "/dev/kfd exists but is not rw for user '$(id -un)' (check 'render' group / udev rules)"
+  fi
+else
+  fail "/dev/kfd not found — amdgpu KFD compute driver may not be active"
+fi
+
+if ls /dev/dri/renderD* >/dev/null 2>&1; then
+  for dev in /dev/dri/renderD*; do
+    if [[ -r "${dev}" && -w "${dev}" ]]; then
+      ok "${dev} is accessible (Vulkan/RADV & DRI ready)"
+    else
+      fail "${dev} exists but is not rw for user '$(id -un)'"
+    fi
+  done
+else
+  fail "No /dev/dri/renderD* nodes found"
+fi
+
+if ls /dev/accel/accel* >/dev/null 2>&1; then
+  for dev in /dev/accel/accel*; do
+    if [[ -r "${dev}" && -w "${dev}" ]]; then
+      ok "${dev} is accessible (AMD XDNA2 NPU ready for MBufo)"
+    else
+      warn "${dev} exists but is not rw for user '$(id -un)' (re-login or reload udev rules)"
+    fi
+  done
+else
+  warn "No /dev/accel/accel* device found (verify amdxdna module loaded & IOMMU enabled in BIOS)"
+fi
+
+if lsmod | grep -q '^amdxdna'; then
+  ok "Kernel module 'amdxdna' is loaded"
+else
+  warn "Kernel module 'amdxdna' is not currently loaded"
+fi
+
+# Check live GTT / TTM memory sysfs when available
+for card in /sys/class/drm/card*/device/mem_info_gtt_total; do
+  if [[ -r "${card}" ]]; then
+    GTT_GIB="$(awk '{printf "%.1f", $1/1073741824}' "${card}")"
+    VRAM_FILE="${card/mem_info_gtt_total/mem_info_vram_total}"
+    VRAM_GIB="?"
+    [[ -r "${VRAM_FILE}" ]] && VRAM_GIB="$(awk '{printf "%.2f", $1/1073741824}' "${VRAM_FILE}")"
+    ok "$(basename "$(dirname "$(dirname "${card}")")"): GTT pool = ${GTT_GIB} GiB, fixed VRAM carve-out = ${VRAM_GIB} GiB"
+  fi
+done
+
+hdr "Resource Limits & Vulkan"
+MEMLOCK="$(ulimit -l)"
+if [[ "${MEMLOCK}" == "unlimited" ]]; then
+  ok "memlock limit is unlimited"
+else
+  warn "memlock limit is '${MEMLOCK}' (expected 'unlimited' — re-login if recently rebased)"
+fi
+
+if command -v vulkaninfo >/dev/null 2>&1; then
+  GPU_NAME="$(vulkaninfo --summary 2>/dev/null | awk -F= '/deviceName/ {gsub(/^[ \t]+/, "", $2); print $2; exit}' || true)"
+  if [[ -n "${GPU_NAME}" ]]; then
+    ok "Vulkan GPU detected: ${GPU_NAME}"
+  else
+    warn "vulkaninfo returned no device name (expected inside headless/non-GPU sessions)"
+  fi
+fi
+
+hdr "Local AI Stack (Goose, MBufo, mbufo-mcp, ComfyUI)"
+if command -v goose >/dev/null 2>&1; then
+  ok "Goose CLI installed: $(goose --version 2>/dev/null || echo 'present')"
+else
+  fail "Goose CLI not found in PATH"
+fi
+
+check_http() {
+  local label="$1"
+  local url="$2"
+  if curl -fsS -m 2 "${url}" >/dev/null 2>&1; then
+    ok "${label} responding at ${url}"
+  else
+    warn "${label} not currently reachable at ${url} (run 'ujust duffy-ai-status' or 'ujust duffy-setup-all')"
+  fi
+}
+
+check_http "MBufo server (/admin)" "http://127.0.0.1:8741/admin/models"
+check_http "MBufo MCP bridge"      "http://127.0.0.1:8742/health"
+check_http "ComfyUI web server"    "http://127.0.0.1:8188/system_stats"
+
+printf "\nRun ${BOLD}ujust --choose${RESET} or ${BOLD}ujust duffy-setup-all${RESET} to configure/manage DuffyOS AI services.\n"

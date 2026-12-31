@@ -1,0 +1,7 @@
+# DuffyOS — Non-root access for AMD Radeon 8060S (ROCm/KFD + DRI) and XDNA2 NPU (/dev/accel)
+# Grants active desktop users (uaccess) and video/render group members access so rootless
+# Podman Quadlets (MBufo, ComfyUI) and Goose can use GPU + NPU without root privileges.
+
+KERNEL=="kfd", GROUP="render", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="accel", KERNEL=="accel*", GROUP="render", MODE="0660", TAG+="uaccess"

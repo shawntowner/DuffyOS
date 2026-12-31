@@ -1,0 +1,60 @@
+# DuffyOS Podman Quadlet — ComfyUI for AMD Strix Halo (gfx1151 ROCm + PyTorch + AOTriton)
+# Installed to ~/.config/containers/systemd/comfyui.container by `ujust duffy-setup-comfyui`.
+#
+# Uses kyuz0's validated Strix Halo gfx1151 ROCm image with bundled workflows
+# (Wan 2.2, LTX-2.3, Qwen Image / Edit, HunyuanVideo 1.5, MiniMax-H3) and
+# Strix Halo memory flags (--bf16-vae --disable-mmap --cache-none).
+#
+# Web UI: http://127.0.0.1:8188
+
+[Unit]
+Description=ComfyUI Local Image & Video Generation (AMD Strix Halo gfx1151 ROCm)
+Documentation=https://github.com/kyuz0/amd-strix-halo-comfyui-toolboxes
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Container]
+Image=docker.io/kyuz0/amd-strix-halo-comfyui:latest
+ContainerName=duffy-comfyui
+AutoUpdate=registry
+
+# Expose Radeon 8060S (ROCm/KFD + DRI) with full memlock for 112 GB unified memory
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+GroupAdd=keep-groups
+SeccompProfile=unconfined
+SecurityLabelDisable=true
+Ulimit=memlock=-1
+
+# Loopback only by default
+PublishPort=127.0.0.1:8188:8188
+
+# Persistent models, outputs, and inputs (preserves bundled custom_nodes & Strix Halo workflows)
+Volume=%h/AI/comfyui/models:/opt/ComfyUI/models:rw,z
+Volume=%h/AI/comfyui/output:/opt/ComfyUI/output:rw,z
+Volume=%h/AI/comfyui/input:/opt/ComfyUI/input:rw,z
+
+Environment=TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1
+Environment=HSA_ENABLE_SDMA=1
+
+# --disable-mmap is critical on Strix Halo (gfx1151) to avoid >64 GB ROCm mmap stalls
+# --bf16-vae prevents OOM during high-res/video VAE decode
+# --cache-none keeps unified memory aggressively reclaimed when co-existing with MBufo
+Entrypoint=/opt/venv/bin/python
+Exec=/opt/ComfyUI/main.py --listen 0.0.0.0 --port 8188 --bf16-vae --disable-mmap --cache-none
+
+HealthCmd=curl -fsS -m 10 http://127.0.0.1:8188/system_stats
+HealthStartPeriod=90s
+HealthInterval=30s
+HealthTimeout=15s
+HealthRetries=3
+StopSignal=SIGTERM
+StopTimeout=60
+
+[Service]
+TimeoutStartSec=600
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
